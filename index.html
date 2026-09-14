@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>LLM Streaming Speed Simulator</title>
+<style>
+/* ============================================================
+   THEME
+   ============================================================ */
+:root{
+  --bg:        #0b0f14;
+  --panel:     #11161d;
+  --panel2:    #161c25;
+  --border:    #232c38;
+  --text:      #dbe4ee;
+  --muted:     #8a97a8;
+  --accent:    #4cc2ff;
+  --accent2:   #2dd4bf;
+  --warn:      #f59e0b;
+  --danger:    #f87171;
+  --ok:        #34d399;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+*{ box-sizing: border-box; }
+html, body{ margin: 0; padding: 0; }
+body{
+  background: radial-gradient(1200px 800px at 70% -10%, #10161f 0%, var(--bg) 60%);
+  color: var(--text);
+  font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  padding: 28px 16px 48px;
+  min-height: 100vh;
+}
+.wrap{ max-width: 980px; margin: 0 auto; }
+
+/* ============================================================
+   HEADER
+   ============================================================ */
+header h1{ font-size: 21px; margin: 0 0 4px; letter-spacing: .2px; }
+header p{ color: var(--muted); margin: 0 0 20px; font-size: 13.5px; }
+
+/* ============================================================
+   CARDS
+   ============================================================ */
+.card{
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+}
+.card h2{
+  font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+  color: var(--muted); margin: 0 0 12px; font-weight: 600;
+}
+
+/* ============================================================
+   PRESETS + CONTROLS
+   ============================================================ */
+.presets{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.preset{
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  padding: 8px 12px; border-radius: 9px; cursor: pointer;
+  background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+  font-family: inherit; font-size: 13px; text-align: left; transition: all .12s ease;
+}
+.preset .p-name{ font-weight: 600; }
+.preset .p-rate{ font-size: 11px; color: var(--muted); font-family: var(--mono); }
+.preset:hover{ border-color: #354150; }
+.preset.active{ border-color: var(--accent); background: rgba(76,194,255,.10); }
+.preset.active .p-rate{ color: var(--accent); }
+
+.slider-row{ display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.slider-row label{ font-size: 13px; color: var(--muted); white-space: nowrap; }
+input[type=range]{
+  flex: 1 1 260px; min-width: 200px; accent-color: var(--accent);
+  height: 4px; cursor: pointer;
+}
+.rate-chip{
+  font-family: var(--mono); font-size: 15px; color: var(--accent);
+  background: rgba(76,194,255,.08); border: 1px solid var(--border);
+  border-radius: 8px; padding: 4px 10px; white-space: nowrap;
+}
+.custom-tag{
+  display: none; font-size: 11px; color: var(--warn); font-family: var(--mono);
+  padding: 3px 8px; border: 1px dashed var(--warn); border-radius: 6px;
+}
+.custom-tag.show{ display: inline-block; }
+.helper{ margin-top: 9px; font-size: 12.5px; color: var(--muted); }
+.helper b{ color: var(--text); font-family: var(--mono); font-weight: 600; }
+
+.option-row{ display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.option-row input[type=checkbox]{ accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
+.option-row .note{ font-size: 12px; color: #66717f; }
+
+/* ============================================================
+   READER PANE
+   ============================================================ */
+.reader-head{ display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.badge{
+  font-size: 11px; letter-spacing: .06em; text-transform: uppercase;
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border);
+  color: var(--muted); font-weight: 600;
+}
+.badge.playing{ color: var(--accent); border-color: var(--accent); }
+.badge.playing::before{
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); margin-right: 6px; vertical-align: 1px;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.badge.paused{ color: var(--warn); border-color: var(--warn); }
+.badge.finished{ color: var(--ok); border-color: var(--ok); }
+@keyframes pulse{ 0%,100%{ opacity: 1; } 50%{ opacity: .3; } }
+
+.meta{ font-size: 12px; color: var(--muted); font-family: var(--mono); }
+
+.pane-wrap{ position: relative; }
+.pane{
+  background: var(--panel2); border: 1px solid var(--border); border-radius: 10px;
+  padding: 18px 20px; height: clamp(300px, 44vh, 520px); overflow-y: auto;
+  font-size: 15.5px; line-height: 1.78; white-space: pre-wrap;
+  overflow-wrap: break-word; overscroll-behavior: contain;
+}
+/* The blinking block cursor rendered right after the streamed text. */
+#cursor{
+  display: inline-block; width: .6em; height: 1.15em; margin-left: 1px;
+  background: var(--accent); vertical-align: text-bottom;
+  animation: blink 1.06s steps(1, end) infinite;
+}
+@keyframes blink{ 0%,55%{ opacity: 1; } 56%,100%{ opacity: 0; } }
+
+.hint{
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--muted); font-size: 14px; pointer-events: none; text-align: center; padding: 0 20px;
+}
+.hint.hidden{ display: none; }
+
+.follow-btn{
+  position: absolute; right: 12px; bottom: 12px; display: none;
+  font-size: 12px; padding: 6px 12px; border-radius: 999px; cursor: pointer;
+  background: var(--panel); border: 1px solid var(--accent); color: var(--accent);
+}
+.follow-btn.show{ display: inline-block; }
+
+/* ============================================================
+   BUTTONS
+   ============================================================ */
+.controls{ display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.btn{
+  font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  padding: 8px 16px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--panel2); color: var(--text); transition: all .12s ease;
+}
+.btn:hover:not(:disabled){ border-color: #3a4756; background: #1b232e; }
+.btn:disabled{ opacity: .4; cursor: not-allowed; }
+.btn.primary{ background: var(--accent); border-color: var(--accent); color: #071018; }
+.btn.primary:hover:not(:disabled){ filter: brightness(1.08); background: var(--accent); }
+
+/* ============================================================
+   STATS + PROGRESS
+   ============================================================ */
+.stats-grid{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.stat{ background: var(--panel2); border: 1px solid var(--border); border-radius: 9px; padding: 9px 12px; }
+.stat .label{ font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.stat .value{ font-family: var(--mono); font-size: 16px; margin-top: 2px; }
+.stat .value.accent{ color: var(--accent); }
+
+.progress-row{ display: flex; align-items: center; gap: 10px; }
+.progress-label{ font-size: 12px; color: var(--muted); white-space: nowrap; }
+.progress-track{ flex: 1; height: 8px; background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.progress-fill{ height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent2)); border-radius: 999px; }
+.progress-pct{ font-size: 12px; color: var(--muted); font-family: var(--mono); min-width: 44px; text-align: right; }
+
+/* ============================================================
+   SPARKLINE
+   ============================================================ */
+.spark-head{ display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.spark-head .label{ font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+.spark-head .live{ font-family: var(--mono); font-size: 13px; color: var(--accent2); }
+canvas#spark{ display: block; width: 100%; height: 72px; }
+
+/* ============================================================
+   FINISHED BANNER + FOOTER
+   ============================================================ */
+.banner{
+  display: none; margin-top: 14px; padding: 12px 16px; border-radius: 9px;
+  background: rgba(52,211,153,.08); border: 1px solid var(--ok); color: var(--text);
+  font-size: 13.5px; font-family: var(--mono);
+}
+.banner.show{ display: block; }
+footer{ margin-top: 18px; font-size: 12px; color: #66717f; }
+kbd{
+  font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 5px;
+  border: 1px solid var(--border); border-bottom-width: 2px; background: var(--panel2);
+}
+@media (max-width: 640px){
+  body{ padding: 16px 10px 32px; }
+  .card{ padding: 13px 13px; }
+  .stats-grid{ grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+  .pane{ padding: 14px 15px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>LLM Streaming Speed Simulator</h1>
+    <p>Feel what different model inference speeds are actually like, token by token.</p>
+  </header>
+
+  <!-- ============ CONTROLS ============ -->
+  <section class="card">
+    <h2>Preset speeds</h2>
+    <div class="presets" id="presetRow"></div>
+
+    <div class="slider-row">
+      <label for="rateSlider">Tokens / second</label>
+      <input type="range" id="rateSlider" min="0" max="1000" step="0.1" value="0" />
+      <span class="rate-chip" id="rateVal">15 tok/s</span>
+      <span class="custom-tag" id="customTag">CUSTOM</span>
+    </div>
+
+    <div class="helper" id="wordsHelper"></div>
+
+    <div class="option-row">
+      <input type="checkbox" id="jitterChk" checked />
+      <label for="jitterChk">Arrival jitter</label>
+      <span class="note">Poisson-style ±30% variance + occasional micro-pauses. Disable for perfectly constant speed.</span>
+    </div>
+  </section>
+
+  <!-- ============ READER ============ -->
+  <section class="card">
+    <div class="reader-head">
+      <span class="badge" id="badge">Idle</span>
+      <span class="meta" id="meta">—</span>
+    </div>
+
+    <div class="pane-wrap">
+      <div class="pane" id="pane">
+        <span id="streamText"></span><span id="cursor"></span>
+      </div>
+      <div class="hint" id="hint">Press <b>Start</b> (or hit <kbd>Space</kbd>) to begin streaming…</div>
+      <button class="follow-btn" id="followBtn" title="Jump back to the live text">↓ Follow</button>
+    </div>
+
+    <div class="controls">
+      <button class="btn primary" id="btnStart">Start</button>
+      <button class="btn" id="btnPause">Pause</button>
+      <button class="btn" id="btnResume">Resume</button>
+      <button class="btn" id="btnReset">Reset</button>
+    </div>
+
+    <div class="banner" id="doneBanner"></div>
+  </section>
+
+  <!-- ============ STATS ============ -->
+  <section class="card">
+    <h2>Live stats</h2>
+    <div class="stats-grid">
+      <div class="stat"><div class="label">Tokens streamed</div><div class="value" id="stDone">0</div></div>
+      <div class="stat"><div class="label">Tokens remaining</div><div class="value" id="stLeft">0</div></div>
+      <div class="stat"><div class="label">Elapsed</div><div class="value" id="stElapsed">0:00.0</div></div>
+      <div class="stat"><div class="label">Measured tok/s</div><div class="value accent" id="stRate">—</div></div>
+      <div class="stat"><div class="label">Measured words/s</div><div class="value" id="stWps">—</div></div>
+      <div class="stat"><div class="label">ETA to finish</div><div class="value" id="stEta">—</div></div>
+    </div>
+
+    <div class="progress-row">
+      <span class="progress-label">Progress</span>
+      <div class="progress-track"><div class="progress-fill" id="progFill"></div></div>
+      <span class="progress-pct" id="progPct">0%</span>
+    </div>
+
+    <div style="margin-top:18px;">
+      <div class="spark-head">
+        <span class="label">Throughput over time (tok/s)</span>
+        <span class="live" id="sparkLive">—</span>
+      </div>
+      <canvas id="spark"></canvas>
+    </div>
+  </section>
+
+  <footer>
+    <kbd>Space</kbd> play / pause &nbsp;·&nbsp; slider changes apply instantly mid-stream &nbsp;·&nbsp;
+    the pane auto-follows unless you scroll up (then click <b>Follow</b>) &nbsp;·&nbsp;
+    dashed line on the chart = your slider's target speed.
+  </footer>
+</div>
+
+<script>
+'use strict';
+
+/* ============================================================
+   1. EMBEDDED ESSAY  (~2000 words)
+   ============================================================ */
+const ESSAY = `The Engines of Thought: A Short History of Computing
+
+Every digital device you have ever touched descends from an idea far older than electricity itself: the idea that calculation can be handed off to a machine. The history of computing is not really a story about electronics. It is a story about abstraction, humanity's long and patient effort to turn reasoning into mechanism, and then to make that mechanism fast, cheap, and small enough to vanish into the fabric of everyday life. What follows is a brief tour of that effort, from brass gears to billions of transistors.
+
+The earliest calculating aids were analog and manual. The abacus, in use across Mesopotamia, China, and the Mediterranean world as early as 2400 BCE, stored numbers in beads and let human fingers do the arithmetic. In 1614, John Napier's discovery of logarithms turned multiplication into addition, and within a decade the slide rule had made that trick portable; engineers would carry slide rules for the next three and a half centuries. The first true calculating machines followed. Blaise Pascal built his gear-driven Pascaline in 1642 to spare his tax-collector father hours of tedious addition, and Gottfried Wilhelm Leibniz extended the design in 1673 so that it could multiply and divide. Leibniz even imagined a future in which disputants would settle arguments by saying, with perfect confidence, let us calculate.
+
+The leap from calculator to computer required a new ingredient: programmability. That idea arrived, remarkably, from the textile industry. In 1804, Joseph-Marie Jacquard's loom read patterns from punched cards, weaving intricate silk designs under automatic control. Charles Babbage, a Cambridge mathematician exasperated by the errors riddling printed mathematical tables, saw in those cards a general principle. His Difference Engine of 1822 was meant to automate table making; but his far grander Analytical Engine, sketched in 1837, was something genuinely new, a mechanical general-purpose computer with a mill for arithmetic, a store for memory, punched-card input, and the ability to branch and loop. It was never built in his lifetime, yet its design anticipated almost every element of the modern computer.
+
+Ada Lovelace, daughter of the poet Byron, understood the Analytical Engine more deeply than almost anyone alive. In her 1843 notes on the engine, she wrote what is now regarded as the first computer program, an algorithm for computing the Bernoulli numbers, and she saw further than Babbage himself. The machine, she argued, could manipulate any symbols, not just numbers: it might compose elaborate music or produce graphics of any kind. Her poetical-science framing made her the first person to glimpse that computation is fundamentally about symbols and logic. The United States Department of Defense would later name a programming language, Ada, in her honor.
+
+Practical computing arrived through bureaucracy rather than pure genius. For the 1890 United States census, Herman Hollerith invented a punch-card tabulating machine that processed the nation's data far faster than manual methods could. The 1880 census had taken eight years to tabulate, and the population was growing fast enough that the 1890 count threatened to outlast the decade. Hollerith's Tabulating Machine Company merged into the Computing-Tabulating-Recording Company in 1911, which was renamed International Business Machines in 1924. IBM's punched cards, sorting machines, and later its mainframes would dominate data processing for half a century, and the humble punch card remained in wide use into the 1970s.
+
+Meanwhile, the theory of computation was being born. In 1936, a young British mathematician named Alan Turing published a paper titled On Computable Numbers, which defined what it means for a machine to compute. His abstract device, the Turing machine, could read and write symbols on an endless tape, one step at a time. Turing proved that a universal machine existed which could simulate any other machine given its description, and he proved that some problems are provably unsolvable. In a stroke, he invented software in the abstract, years before any physical computer existed to run it.
+
+World War II transformed theory into urgency. In Germany, Konrad Zuse built the Z3 in 1941, the first working programmable, fully automatic digital computer, using electromechanical relays and binary arithmetic. At Britain's Bletchley Park, engineers led by Tommy Flowers built Colossus in 1944, the first large-scale electronic computer, its hundreds of vacuum tubes cracking German Lorenz cipher messages at remarkable speed. In America, John Mauchly and J. Presper Eckert completed ENIAC at the University of Pennsylvania in 1945: eighteen thousand vacuum tubes and thirty tons of hardware, originally built to compute artillery firing tables. Programming ENIAC meant physically rewiring it, an effort carried out largely by six women mathematicians whose contribution went uncredited for decades.
+
+The next great idea was the stored program: instructions held in memory alongside data, so that a machine could be reprogrammed in seconds rather than days. John von Neumann's 1945 EDVAC report described the architecture of CPU, memory, input, and output that still bears his name. The Manchester Baby ran the first stored program in June 1948; Maurice Wilkes's EDSAC at Cambridge followed in 1949 and became the first practical stored-program computer. In 1951, Eckert and Mauchly's UNIVAC I became the first commercial computer, famously predicting Eisenhower's electoral victory on live television. Through the 1950s, mainframes like the IBM 704, the FORTRAN compiler of 1957, and magnetic tape storage brought computing into corporations, government agencies, and research laboratories.
+
+Vacuum tubes, however, were fragile, hot, and power-hungry. ENIAC's tubes failed constantly, and its appetite for electricity was legendary. The remedy came from Bell Labs in December 1947, when John Bardeen, Walter Brattain, and William Shockley demonstrated the transistor: a tiny semiconductor device that could amplify and switch signals with no moving parts and no heated filament. Transistors were smaller, cooler, cheaper, and vastly more reliable. By the late 1950s they had created a second generation of computers, and Bell Labs' own TX-0 showed how much capability could now fit into a machine a research group could actually afford. The three inventors would later share the 1956 Nobel Prize in Physics, a rare acknowledgment that a device barely larger than a grain of rice had changed the world.
+
+Then came the refinement that made everything since possible. In 1958, Jack Kilby at Texas Instruments built the first integrated circuit, cramming a complete circuit onto a single sliver of germanium; months later, Robert Noyce at Fairchild Semiconductor solved the wiring problem with a planar silicon process that etched interconnects directly onto the chip. The Apollo Guidance Computer and the Minuteman missile program bought early integrated circuits in quantities large enough to drive prices down dramatically. In 1965, Fairchild's Gordon Moore noticed that the number of components per chip was doubling roughly every year, a projection later revised to every two years that became Moore's Law, the self-fulfilling prophecy that has organized the entire semiconductor industry ever since.
+
+In 1971, Intel, a company founded by Noyce and Moore, shipped the 4004, the first commercial microprocessor: an entire CPU etched onto a single chip, originally built for a Japanese calculator maker. Its successors, the 8008 and the 8080, put real computing power within hobbyist reach. In January 1975, Popular Electronics put the Altair 8800 on its cover, and order forms flooded MITS, the small Albuquerque company that made it. Hobbyists, including the Homebrew Computer Club of the Bay Area, wrote software for the machine; among them were Paul Allen and Bill Gates, who wrote a BASIC interpreter for it and founded Microsoft. In 1976, Steve Wozniak's elegantly engineered Apple I went on sale, followed by the fully assembled Apple II in 1977.
+
+The personal computer became a mass-market product through business software and corporate legitimacy. VisiCalc, released in 1979 for the Apple II, turned the spreadsheet into the killer application that justified buying a machine. In 1981, IBM, long the mainframe establishment, entered the market with the IBM PC, licensing an operating system from Microsoft called MS-DOS. Because IBM published its technical specifications, an entire industry of clone makers arose, standardizing on the PC architecture and cementing Microsoft's position. Computers were no longer exotic instruments of institutions; they were desk furniture, and the industry that produced them was beginning its long exponential climb.
+
+How users related to those machines changed just as profoundly. In 1968, Douglas Engelbart's mother-of-all-demos in San Francisco introduced the mouse, hypertext, and on-screen windows in a single astonishing performance. Researchers at Xerox's Palo Alto Research Center built the Alto in 1973, the first computer organized around a graphical user interface of overlapping windows, icons, and a desktop metaphor. Steve Jobs visited PARC in 1979 and saw the future; Apple's Macintosh, launched in 1984 with a famous Super Bowl advertisement, brought the graphical interface to the masses, and Microsoft's Windows soon followed. Computing had acquired its modern face: direct manipulation, visual metaphor, and the expectation that anyone could use a computer without reading a manual.
+
+Meanwhile, the machines were learning to talk to each other. Visionaries like J. C. R. Licklider imagined an intergalactic computer network as early as 1962; the ARPANET linked its first four nodes in 1969, and its first transmitted message, intended to be LOGIN, collapsed the network after just two letters. Packet switching, invented independently by Paul Baran and Donald Davies, made such networks efficient and resilient. On January 1, 1983, ARPANET switched to the TCP/IP protocol that still runs the internet. Then in 1989, Tim Berners-Lee proposed a web of linked documents at CERN, and by 1991 the World Wide Web had its browser, its URLs, and its HTTP protocol. The Mosaic browser of 1993 turned the web into a mass phenomenon.
+
+The twenty-first century dissolved the computer as a distinct object. Laptops, Wi-Fi, and then smartphones put computers everywhere: the iPhone of 2007 and Google's Android in 2008 turned the telephone into a pocket supercomputer more powerful than the machines that flew Apollo. The App Store created entire industries overnight. Behind the scenes, cloud computing, a model Amazon's AWS pioneered in 2006, relocated computation into vast data centers, where virtualized servers could be rented by the minute like electricity from a wall socket. Computing became a utility: invisible, ambient, and assumed. The most important computer in your life was now the one you never saw.
+
+The newest chapter is artificial intelligence, which turns out to be the story of computing coming full circle, machines that perform not arithmetic but something like judgment. Alan Turing had already asked in 1950 whether machines could think; the term artificial intelligence was coined at the Dartmouth workshop of 1956. After decades of boom, bust, and so-called AI winters, three threads converged: neural network algorithms dating back to Frank Rosenblatt's 1958 perceptron, enormous datasets, and, crucially, the graphics processors originally built for video games. In 2012, AlexNet crushed the ImageNet vision challenge using GPUs; in 2017, the transformer architecture arrived in the paper Attention Is All You Need; and by 2022, large language models were writing fluent prose for hundreds of millions of people, one token at a time, exactly as the text you are reading right now is being generated for you.
+
+Look across this whole history and one pattern repeats: every generation abstracts away the layer beneath it. Babbage abstracted arithmetic into gears; Turing abstracted mechanics into logic; von Neumann abstracted logic into stored instructions; Kilby and Noyce abstracted circuits into silicon; the microprocessor abstracted silicon into a product; the cloud abstracted hardware into services; and language models now abstract human writing itself into a statistical process that streams forward one token at a time. Each abstraction made computing faster, cheaper, and more universal, and each pushed the machinery further from view. The blinking cursor at the end of this sentence is not merely punctuation. It is the latest visible edge of a story two centuries long.
+
+That story is still being written, and the pace has only accelerated. The machines described here took generations to evolve from brass to silicon; the changes of the last decade alone would have seemed like science fiction to Babbage. And yet the essential question has never changed: how much of thought can be delegated, and how gracefully can the machine pass the result back to us, one token at a time, at whatever speed we happen to be watching?`;
+
+
+
+/* ============================================================
+   2. SEEDED PRNG (mulberry32) — deterministic tokenization
+   ============================================================ */
+function mulberry32(seed){
+  return function(){
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ============================================================
+   3. TOKENIZER
+   Splits prose into realistic token-sized chunks — a mix of whole
+   words, partial words split mid-syllable, punctuation, and short
+   2–3 character fragments — to mimic a real BPE tokenizer.
+   Whitespace is bundled onto the following token (as BPE does),
+   so joining the tokens reproduces the source text exactly.
+   ============================================================ */
+const TOKENIZER_SEED = 42;
+
+function splitCore(core, rand){
+  if (core.length <= 5) return [core];          // short words stay whole
+  const pSplit = core.length >= 12 ? 0.85 : 0.5;
+  if (rand() >= pSplit) return [core];          // some longer words stay whole too
+  const pieces = [];
+  let i = 0;
+  while (core.length - i > 5){                  // carve off 2–3 char fragments
+    const s = 2 + Math.floor(rand() * 3);
+    pieces.push(core.slice(i, i + s));
+    i += s;
+  }
+  pieces.push(core.slice(i));                   // final 2–5 char tail
+  return pieces;
+}
+
+function tokenize(text){
+  const rand = mulberry32(TOKENIZER_SEED);
+  const tokens = [];
+  const runs = text.match(/\s+|\S+/g) || [];
+  let pendingWs = '';                            // leading whitespace for next token
+
+  for (const run of runs){
+    if (/^\s+$/.test(run)){ pendingWs += run; continue; }
+
+    // Split each non-space run into leading punct / core / trailing punct.
+    const m = run.match(/^([^\p{L}\p{N}]*)([\p{L}\p{N}'-]*)([^\p{L}\p{N}]*)$/u);
+    if (!m || (!m[2] && !m[1])){                 // e.g. "18,000" or odd glyphs
+      tokens.push(pendingWs + run);
+      pendingWs = '';
+      continue;
+    }
+
+    const lead = m[1], core = m[2], trail = m[3];
+    let ws = pendingWs; pendingWs = '';
+
+    if (lead){                                   // leading quote/paren/dash…
+      tokens.push(ws + lead);
+      ws = '';
+    }
+    if (core){
+      const pieces = splitCore(core, rand);
+      for (let k = 0; k < pieces.length; k++){
+        tokens.push((k === 0 ? ws : '') + pieces[k]);
+        ws = '';
+      }
+    }
+    if (trail){                                  // glue short punct onto last token
+      if (trail.length === 1 && core && rand() < 0.75){
+        tokens[tokens.length - 1] += trail;
+      } else {
+        tokens.push(trail);
+      }
+    }
+  }
+  return tokens;
+}
+
+/* ============================================================
+   4. STREAM ENGINE  (pure logic, no DOM)
+   Uses requestAnimationFrame's timestamp deltas upstream; this
+   module just consumes dt (ms) and advances the stream clock.
+   ============================================================ */
+function createEngine(o){
+  const WINDOW_MS = 4000;                        // throughput measurement window
+
+  const S = {
+    tokens: o.tokens,
+    n: o.tokens.length,
+    i: 0,                                        // next token index
+    rate: 15,                                    // nominal tokens/sec
+    jitter: true,
+    state: 'idle',                               // idle | playing | paused | finished
+    clock: 0,                                    // ms of stream playback (freezes on pause)
+    timeToNext: 0,                               // ms until next token
+    emittedAt: [],                               // stream-clock timestamps of emissions
+    measured: 0,                                 // windowed tok/s
+    rand: mulberry32(0xC0FFEE)
+  };
+
+  function nextInterval(){
+    const base = 1000 / S.rate;
+    if (!S.jitter) return base;                  // perfectly constant
+
+    // Gentle Poisson-style jitter: bounded ±30% noise…
+    let t = base * (0.7 + 0.6 * S.rand());
+
+    // …plus rare micro-pauses, and a "breath" after sentence/paragraph ends.
+    const prev = S.i > 0 ? S.tokens[S.i - 1] : '';
+    const boundary = /[.!?]["')\]]?$/.test(prev) || /^\n/.test(S.tokens[S.i] || '');
+    if (boundary && S.rand() < 0.10) t += 180 + 420 * S.rand();
+    else if (S.rand() < 0.025)       t += 120 + 320 * S.rand();
+    return t;
+  }
+
+  function update(dtMs){
+    if (S.state !== 'playing') return;
+    const dt = Math.min(dtMs, 250);              // clamp huge frames (tab switch)
+    S.clock += dt;
+    S.timeToNext -= dt;
+
+    let count = 0, pending = '';
+    while (S.timeToNext <= 0 && S.i < S.n){      // emit one or more tokens
+      pending += S.tokens[S.i];
+      S.emittedAt.push(S.clock);
+      S.i++; count++;
+      S.timeToNext += nextInterval();
+    }
+
+    if (count && o.onFlush) o.onFlush(pending);
+
+    // Slide the measurement window and compute actual throughput.
+    while (S.emittedAt.length && S.emittedAt[0] < S.clock - WINDOW_MS) S.emittedAt.shift();
+    if (S.emittedAt.length >= 2){
+      const span = Math.min(WINDOW_MS, Math.max(350, S.clock - S.emittedAt[0]));
+      S.measured = S.emittedAt.length / (span / 1000);
+    } else {
+      S.measured = 0;
+    }
+
+    if (S.i >= S.n){
+      S.state = 'finished';
+      S.timeToNext = 0;
+      const avg = S.n / (S.clock / 1000);
+      if (o.onFinish) o.onFinish({ tokens: S.n, ms: S.clock, avg });
+    }
+    if (o.onTick) o.onTick();
+  }
+
+  return {
+    update,
+    start(){
+      if (S.state === 'finished') this.reset();  // restart from scratch
+      if (S.state !== 'idle' && S.state !== 'paused') return;
+      S.state = 'playing';
+      if (S.timeToNext <= 0 && S.i < S.n) S.timeToNext = nextInterval();
+      if (o.onTick) o.onTick();
+    },
+    pause(){ if (S.state === 'playing'){ S.state = 'paused'; if (o.onTick) o.onTick(); } },
+    resume(){ this.start(); },
+    reset(){
+      S.i = 0; S.clock = 0; S.timeToNext = 0;
+      S.emittedAt = []; S.measured = 0; S.state = 'idle';
+      if (o.onReset) o.onReset();
+    },
+    setRate(r){ S.rate = Math.max(1, Math.min(1000, r)); },
+    setJitter(b){ S.jitter = !!b; },
+    get state(){ return S.state; },
+    get index(){ return S.i; },
+    get total(){ return S.n; },
+    get measured(){ return S.measured; },
+    get clock(){ return S.clock; },
+    get rate(){ return S.rate; },
+    get jitter(){ return S.jitter; }
+  };
+}
+
+/* ===================== DOM / UI WIRING ===================== */
+
+const tokens = tokenize(ESSAY);
+const $ = id => document.getElementById(id);
+
+const els = {
+  presetRow: $('presetRow'), rateSlider: $('rateSlider'), rateVal: $('rateVal'),
+  customTag: $('customTag'), wordsHelper: $('wordsHelper'), jitterChk: $('jitterChk'),
+  pane: $('pane'), streamText: $('streamText'), cursor: $('cursor'),
+  hint: $('hint'), followBtn: $('followBtn'), badge: $('badge'), meta: $('meta'),
+  stDone: $('stDone'), stLeft: $('stLeft'), stElapsed: $('stElapsed'),
+  stRate: $('stRate'), stWps: $('stWps'), stEta: $('stEta'),
+  progFill: $('progFill'), progPct: $('progPct'),
+  spark: $('spark'), sparkLive: $('sparkLive'), doneBanner: $('doneBanner'),
+  btnStart: $('btnStart'), btnPause: $('btnPause'), btnResume: $('btnResume'), btnReset: $('btnReset')
+};
+
+const engine = createEngine({ tokens, onFlush, onFinish, onReset });
+
+/* --- Presets -------------------------------------------------- */
+const PRESETS = [
+  { name: 'Slow local CPU',  rate: 5,   hint: 'Quantized 7B model on an old x86 box' },
+  { name: 'Laptop LLM',      rate: 15,  hint: '8B model on an M-series laptop' },
+  { name: 'Old GPT-3.5 API', rate: 50,  hint: 'The 2023 API experience' },
+  { name: 'Modern flagship', rate: 150, hint: '2025 frontier API' },
+  { name: 'Turbo / batched', rate: 400, hint: 'Batching + speculative decoding' }
+];
+
+let activePreset = 1;                            // start on "Laptop LLM"
+
+function buildPresets(){
+  PRESETS.forEach((p, idx) => {
+    const b = document.createElement('button');
+    b.className = 'preset';
+    b.title = p.hint;
+    b.innerHTML = '<span class="p-name"></span><span class="p-rate"></span>';
+    b.querySelector('.p-name').textContent = p.name;
+    b.querySelector('.p-rate').textContent = p.rate + ' tok/s';
+    b.addEventListener('click', () => { selectPreset(idx); b.blur(); });
+    els.presetRow.appendChild(b);
+  });
+}
+
+function refreshPresets(){
+  [...els.presetRow.children].forEach((b, idx) =>
+    b.classList.toggle('active', idx === activePreset));
+  els.customTag.classList.toggle('show', activePreset === -1);
+}
+
+function selectPreset(idx){
+  activePreset = idx;
+  const rate = PRESETS[idx].rate;
+  els.rateSlider.value = (Math.log10(rate) / 3 * 1000).toFixed(1);
+  applyRate(rate);
+  refreshPresets();
+}
+
+/* --- Slider: logarithmic 1..1000 tok/s ------------------------ */
+function rateFromPos(pos){ return Math.max(1, Math.min(1000, Math.round(Math.pow(10, pos * 3 / 1000)))); }
+
+function applyRate(rate){
+  engine.setRate(rate);
+  els.rateVal.textContent = rate.toLocaleString() + ' tok/s';
+  const wps = rate * 0.75;
+  els.wordsHelper.innerHTML =
+    '≈ <b>' + wps.toFixed(1) + ' words/sec</b> · <b>' +
+    Math.round(wps * 60).toLocaleString() + ' words/min</b>' +
+    ' <span style="color:#66717f">(assumes ~0.75 words per token)</span>';
+  sparkDirty = true;
+}
+
+els.rateSlider.addEventListener('input', () => {
+  activePreset = -1;                             // manual move clears the preset
+  applyRate(rateFromPos(+els.rateSlider.value));
+  refreshPresets();
+});
+
+els.jitterChk.addEventListener('change', () => engine.setJitter(els.jitterChk.checked));
+
+/* --- Stream callbacks ----------------------------------------- */
+const textNode = document.createTextNode('');
+els.streamText.appendChild(textNode);
+let follow = true;
+
+function onFlush(chunk){
+  textNode.data += chunk;
+  if (follow) els.pane.scrollTop = els.pane.scrollHeight;
+}
+
+function onFinish(info){
+  els.doneBanner.innerHTML =
+    '✓ Stream complete — ' + info.tokens.toLocaleString() + ' tokens in ' +
+    fmtClock(info.ms) + ' · average ' + info.avg.toFixed(1) + ' tok/s' +
+    ' (≈ ' + (info.avg * 0.75).toFixed(1) + ' words/sec)';
+  els.doneBanner.classList.add('show');
+}
+
+function onReset(){
+  textNode.data = '';
+  els.doneBanner.classList.remove('show');
+  els.doneBanner.innerHTML = '';
+  els.pane.scrollTop = 0;
+  follow = true;
+  sparkHist.length = 0;
+  sparkDirty = true;
+}
+
+/* --- Auto-scroll "follow" logic ------------------------------- */
+els.pane.addEventListener('scroll', () => {
+  const nearBottom = els.pane.scrollHeight - els.pane.scrollTop - els.pane.clientHeight < 48;
+  follow = nearBottom;
+  els.followBtn.classList.toggle('show', !nearBottom && engine.state === 'playing');
+});
+els.followBtn.addEventListener('click', () => {
+  els.pane.scrollTop = els.pane.scrollHeight;
+  follow = true;
+  els.followBtn.classList.remove('show');
+});
+
+/* --- Formatting helpers --------------------------------------- */
+function fmtClock(ms){
+  const t = Math.max(0, ms);
+  const m = Math.floor(t / 60000);
+  const s = Math.floor(t % 60000 / 1000);
+  const d = Math.floor(t % 1000 / 100);
+  return m + ':' + String(s).padStart(2, '0') + '.' + d;
+}
+function fmtEta(ms){
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+/* --- Sparkline ------------------------------------------------- */
+const sparkCtx = els.spark.getContext('2d');
+const HIST = 160;                                 // samples @ ~150ms ≈ 24s window
+const sparkHist = [];
+let lastSample = 0;
+let sparkDirty = true;
+
+function drawSpark(){
+  const c = els.spark, ctx = sparkCtx;
+  const w = c.clientWidth, h = c.clientHeight;
+  const dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)){
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const target = engine.rate;
+  let yMax = Math.max(10, target);
+  for (let i = 0; i < sparkHist.length; i++) if (sparkHist[i] > yMax) yMax = sparkHist[i];
+  yMax *= 1.15;
+
+  // Grid lines (0 / 50% / 100%)
+  ctx.strokeStyle = '#1d2530'; ctx.lineWidth = 1;
+  ctx.font = '10px ' + getComputedStyle(document.body).getPropertyValue('--mono').split(',')[0];
+  for (const f of [0, 0.5, 1]){
+    const y = h - f * h;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    ctx.fillStyle = '#5a6674';
+    ctx.fillText(Math.round(yMax * f), 2, y - 3);
+  }
+
+  // Dashed target line = nominal slider speed
+  const ty = h - (target / yMax) * h;
+  ctx.strokeStyle = '#2dd4bf'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, ty); ctx.lineTo(w, ty); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#2dd4bf';
+  ctx.fillText(target.toLocaleString() + ' target', w - 74, ty - 3);
+
+  // Throughput series + area fill
+  if (sparkHist.length > 1){
+    const step = w / (HIST - 1);
+    ctx.beginPath();
+    ctx.moveTo(0, h - (sparkHist[0] / yMax) * h);
+    for (let i = 1; i < sparkHist.length; i++){
+      ctx.lineTo(i * step, h - (sparkHist[i] / yMax) * h);
+    }
+    ctx.strokeStyle = '#4cc2ff'; ctx.lineWidth = 1.5; ctx.stroke();
+
+    ctx.lineTo((sparkHist.length - 1) * step, h);
+    ctx.lineTo(0, h); ctx.closePath();
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, 'rgba(76,194,255,0.18)');
+    g.addColorStop(1, 'rgba(76,194,255,0)');
+    ctx.fillStyle = g; ctx.fill();
+
+    // Live dot
+    const lx = (sparkHist.length - 1) * step;
+    const ly = h - (sparkHist[sparkHist.length - 1] / yMax) * h;
+    ctx.beginPath(); ctx.arc(lx, ly, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#4cc2ff'; ctx.fill();
+  }
+}
+
+/* --- Per-frame render ----------------------------------------- */
+function render(){
+  const st = engine.state, i = engine.index, n = engine.total, m = engine.measured;
+
+  els.stDone.textContent = i.toLocaleString();
+  els.stLeft.textContent = (n - i).toLocaleString();
+  els.stElapsed.textContent = fmtClock(engine.clock);
+  els.stRate.textContent = m > 0 ? m.toFixed(1) : '—';
+  els.stWps.textContent = m > 0 ? (m * 0.75).toFixed(1) : '—';
+  els.stEta.textContent = st === 'finished' ? '0:00' : (m > 0 ? fmtEta((n - i) / m * 1000) : '—');
+
+  const pct = n ? (i / n * 100) : 0;
+  els.progFill.style.width = pct + '%';
+  els.progPct.textContent = Math.floor(pct) + '%';
+
+  const labels = { idle: 'Idle', playing: 'Streaming', paused: 'Paused', finished: 'Finished' };
+  els.badge.textContent = labels[st];
+  els.badge.className = 'badge ' + st;
+
+  els.hint.classList.toggle('hidden', !(st === 'idle' && i === 0));
+  els.followBtn.classList.toggle('show', !follow && st === 'playing');
+
+  els.btnStart.disabled = (st === 'playing' || st === 'paused');
+  els.btnPause.disabled = (st !== 'playing');
+  els.btnResume.disabled = (st !== 'paused');
+  els.btnReset.disabled = (st === 'idle' && i === 0);
+
+  els.sparkLive.textContent = m > 0 ? m.toFixed(1) + ' tok/s' : '—';
+
+  if (st === 'playing'){
+    const now = performance.now();
+    if (now - lastSample >= 150){
+      sparkHist.push(m > 0 ? m : 0);
+      if (sparkHist.length > HIST) sparkHist.shift();
+      lastSample = now;
+    }
+    drawSpark();
+  } else if (sparkDirty){
+    drawSpark();
+    sparkDirty = false;
+  }
+}
+
+/* --- Buttons + keyboard --------------------------------------- */
+function togglePlay(){
+  const st = engine.state;
+  if (st === 'playing') engine.pause();
+  else if (st === 'paused' || st === 'idle') engine.start();
+  else if (st === 'finished') engine.start();
+}
+
+els.btnStart.addEventListener('click', () => { engine.start(); els.btnStart.blur(); });
+els.btnPause.addEventListener('click', () => { engine.pause(); els.btnPause.blur(); });
+els.btnResume.addEventListener('click', () => { engine.resume(); els.btnResume.blur(); });
+els.btnReset.addEventListener('click', () => { engine.reset(); els.btnReset.blur(); });
+
+window.addEventListener('keydown', e => {
+  if (e.code !== 'Space') return;
+  const t = e.target;
+  if (t && (t.tagName === 'BUTTON' || t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+  e.preventDefault();
+  togglePlay();
+});
+
+window.addEventListener('resize', () => { sparkDirty = true; });
+
+/* --- Init ----------------------------------------------------- */
+buildPresets();
+refreshPresets();
+selectPreset(1);
+els.meta.textContent = '≈ ' + ESSAY.trim().split(/\s+/).length.toLocaleString() + ' words · ' +
+                       tokens.length.toLocaleString() + ' tokens';
+
+/* --- Main loop: requestAnimationFrame with timestamp deltas ---- */
+let lastTs = performance.now();
+function frame(now){
+  engine.update(now - lastTs);                   // dt in ms
+  lastTs = now;
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(t => { lastTs = t; requestAnimationFrame(frame); });
+</script>
+</body>
+</html>
