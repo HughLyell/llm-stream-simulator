@@ -1,6 +1,6 @@
 # LLM Streaming Speed Simulator
 
-Made this so I can visualise recorded model speed data on differnet hardware for personal window shopping.
+Made this so I can visualise recorded model speed data on different hardware for personal window shopping.
 
 ## Features
 
@@ -30,8 +30,8 @@ Made this so I can visualise recorded model speed data on differnet hardware for
 ## Usage
 
 ```
-git clone <this-repo>
-cd llm-stream-sim
+git clone https://github.com/HughLyell/llm-stream-simulator.git
+cd llm-stream-simulator
 # open index.html in your browser
 ```
 
